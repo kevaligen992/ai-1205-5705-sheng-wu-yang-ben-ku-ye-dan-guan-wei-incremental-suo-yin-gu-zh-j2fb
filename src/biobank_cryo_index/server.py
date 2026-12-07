@@ -85,11 +85,24 @@ def make_handler(pipeline: BiobankCryoPipeline) -> type[BaseHTTPRequestHandler]:
                 audit = pipeline.ledger.verify_audit_chain().to_dict()
                 self._send_json(HTTPStatus.OK, {"audit": audit, "entries": entries})
             elif path == "/api/v1/biobank/tombstones":
-                mask = pipeline.tombstones.current_mask()
+                query = self.path.split("?", 1)[1] if "?" in self.path else ""
+                params = dict(part.split("=", 1) for part in query.split("&") if "=" in part)
+                eval_ts = params.get("eval_timestamp_utc") or params.get("at_utc")
+                if eval_ts:
+                    from urllib.parse import unquote
+
+                    eval_ts = unquote(eval_ts)
+                    mask = pipeline.tombstones.resolve_mask_at(eval_ts)
+                    mask_source = "QUERY_TIME_PROJECTION"
+                else:
+                    mask = pipeline.tombstones.current_mask()
+                    mask_source = "RELEASE_ANCHOR"
                 self._send_json(
                     HTTPStatus.OK,
                     {
                         "invalidations": pipeline.tombstones.invalidation_count(),
+                        "mask_source": mask_source,
+                        "eval_timestamp_utc": eval_ts or (mask.eval_timestamp_utc if mask else None),
                         "mask": mask.to_dict() if mask else None,
                     },
                 )

@@ -83,6 +83,39 @@ class WindowOverlapConflict:
     status_code: str = "WINDOW_OVERLAP_CONFLICT"
 
 
+# Stable per-box isolation cause codes used by the selection reconciliation receipt.
+BLOCK_CAUSE_MAINTENANCE = "MAINTENANCE_WINDOW"
+BLOCK_CAUSE_THERMAL = "THERMAL_EXCURSION"
+BLOCK_CAUSE_QUARANTINE = "QUARANTINE_STATE"
+BLOCK_CAUSE_OTHER = "ISOLATED"
+
+
+@dataclass(frozen=True)
+class ActiveMaintenanceRecord:
+    """The single winning maintenance record for one target at an evaluation time point."""
+
+    target_id: str
+    window_id: str
+    version_id: int
+    policy_mode: str
+    start_utc: str
+    end_utc: str
+    blocks_target: bool
+    arbitration: str = "HIGHEST_VERSION_AT_TIME"
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "target_id": self.target_id,
+            "window_id": self.window_id,
+            "version_id": self.version_id,
+            "policy_mode": self.policy_mode,
+            "start_utc": self.start_utc,
+            "end_utc": self.end_utc,
+            "blocks_target": self.blocks_target,
+            "arbitration": self.arbitration,
+        }
+
+
 @dataclass(frozen=True)
 class TombstoneMask:
     """Compiled generation-bound mask of unavailable dewars, racks, and cryoboxes."""
@@ -96,6 +129,9 @@ class TombstoneMask:
     active_window_ids: tuple[str, ...]
     overlap_conflicts: tuple[WindowOverlapConflict, ...]
     excursion_reasons: dict[str, str] = field(default_factory=dict)
+    schedule_digest: str = ""
+    box_block_reasons: dict[str, str] = field(default_factory=dict)
+    effective_records: tuple[ActiveMaintenanceRecord, ...] = ()
 
     def is_box_masked(self, box_id: str, dewar_id: str, rack_id: str) -> bool:
         return (
@@ -103,6 +139,19 @@ class TombstoneMask:
             or rack_id in self.masked_racks
             or dewar_id in self.masked_dewars
         )
+
+    def block_cause_for_box(self, box_id: str, dewar_id: str = "", rack_id: str = "") -> str:
+        """Return the deterministic primary isolation cause for a masked box."""
+        cause = self.box_block_reasons.get(box_id)
+        if cause:
+            return cause
+        if box_id in self.masked_boxes:
+            return BLOCK_CAUSE_OTHER
+        if rack_id in self.masked_racks or dewar_id in self.masked_dewars:
+            # Merged parent sets cannot distinguish maintenance from thermal after compilation;
+            # the compiler always populates box_block_reasons for cascade boxes.
+            return BLOCK_CAUSE_OTHER
+        return ""
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -113,6 +162,9 @@ class TombstoneMask:
             "masked_racks": sorted(self.masked_racks),
             "masked_boxes": sorted(self.masked_boxes),
             "active_window_ids": list(self.active_window_ids),
+            "schedule_digest": self.schedule_digest,
+            "box_block_reasons": dict(sorted(self.box_block_reasons.items())),
+            "effective_maintenance_records": [r.to_dict() for r in self.effective_records],
             "overlap_conflicts": [
                 {
                     "target_id": c.target_id,
@@ -120,6 +172,8 @@ class TombstoneMask:
                     "winning_version_id": c.winning_version_id,
                     "overridden_window_id": c.overridden_window_id,
                     "overridden_version_id": c.overridden_version_id,
+                    "overlap_start_epoch": c.overlap_start_epoch,
+                    "overlap_end_epoch": c.overlap_end_epoch,
                     "status_code": c.status_code,
                 }
                 for c in self.overlap_conflicts

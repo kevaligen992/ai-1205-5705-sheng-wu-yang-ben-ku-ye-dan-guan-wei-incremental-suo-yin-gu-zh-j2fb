@@ -44,7 +44,7 @@ docker compose up --build
 - `GET /routes`：路由清单
 - `POST /api/v1/biobank/ingest`：冻存盒增量仲裁
 - `POST /api/v1/biobank/commit`：乐观锁提交新世代
-- `POST /api/v1/biobank/search`：BSL 隔离混合选位检索
+- `POST /api/v1/biobank/search`：BSL 隔离混合选位检索（支持 `eval_timestamp_utc` 维护时点投影；回执 `receipt` 给出 `scope == selectable + isolated` 对账统计、分原因隔离数与当时点唯一生效维护记录）
 - `POST /api/v1/biobank/revert`：失温撤位回滚
 - `GET /api/v1/biobank/ledger`：哈希链账本与守恒核验
 - `GET /api/v1/biobank/tombstones`：当前失温墓碑与维护窗冲突

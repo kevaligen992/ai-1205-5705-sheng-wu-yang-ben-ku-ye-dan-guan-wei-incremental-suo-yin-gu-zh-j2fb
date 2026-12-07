@@ -7,6 +7,13 @@ from typing import Sequence
 
 from biobank_cryo_index.biosafety_dual_index.contracts import DualCandidateHit, DualQuerySpec
 from biobank_cryo_index.biosafety_dual_index.service import BiosafetyDualIndexService
+from biobank_cryo_index.dewar_tombstone_map.contracts import (
+    BLOCK_CAUSE_MAINTENANCE,
+    BLOCK_CAUSE_OTHER,
+    BLOCK_CAUSE_QUARANTINE,
+    BLOCK_CAUSE_THERMAL,
+)
+from biobank_cryo_index.dewar_tombstone_map.dewar_tombstone import DEFAULT_EVAL_TIMESTAMP_UTC
 from biobank_cryo_index.dewar_tombstone_map.service import DewarTombstoneService
 
 from .contracts import (
@@ -14,6 +21,7 @@ from .contracts import (
     MatcherCandidate,
     MatchOutcome,
     RetrievalEvalMetrics,
+    SelectionReceipt,
 )
 
 
@@ -198,7 +206,8 @@ class GenerationBoundSlotMatcher:
         self._ips_decay = ips_decay_power
         self._active_generation_id = -1
         self._active_config_hash = ""
-        self._cache: dict[tuple[int, str, str], MatchOutcome] = {}
+        self._active_tomb_fingerprint = ""
+        self._cache: dict[tuple[int, str, str, str], MatchOutcome] = {}
         self._invalidations = 0
 
     def on_generation_updated(self, generation_id: int, config_hash: str) -> int:
@@ -214,6 +223,39 @@ class GenerationBoundSlotMatcher:
     @property
     def invalidations(self) -> int:
         return self._invalidations
+
+    def _resolve_eval_time(self, query: AliquotMatchQuery) -> tuple[str, str]:
+        """Decide the time point used for maintenance arbitration.
+
+        Precedence: explicit query time (maintenance crew's scan/query moment) -> the active
+        release mask's anchor timestamp (propagation/commit time) -> deterministic default.
+        The inventory remaining-slot snapshot is always the active generation's book state;
+        only the maintenance projection depends on this time point.
+        """
+        query_ts = query.resolved_eval_timestamp_utc
+        if query_ts:
+            return query_ts, "QUERY_TIMESTAMP"
+        anchor = self._tombstones.anchor_timestamp_utc() if self._tombstones is not None else None
+        if anchor:
+            return anchor, "RELEASE_ANCHOR"
+        return DEFAULT_EVAL_TIMESTAMP_UTC, "DEFAULT_ANCHOR"
+
+    def _sync_schedule_fingerprint(self) -> None:
+        """Clear cached selections when the bound maintenance/slot inputs changed in place.
+
+        Maintenance rule updates may be refreshed against the same inventory generation and
+        config hash; without this check the matcher would keep serving the old receipt.
+        """
+        if self._tombstones is None:
+            return
+        fingerprint = self._tombstones.selection_fingerprint()
+        if not fingerprint:
+            return
+        if fingerprint != self._active_tomb_fingerprint:
+            if self._cache:
+                self._cache.clear()
+            self._invalidations += 1
+            self._active_tomb_fingerprint = fingerprint
 
     def match(self, query: AliquotMatchQuery) -> MatchOutcome:
         stats = self._dual_index.cache_stats()
@@ -246,7 +288,12 @@ class GenerationBoundSlotMatcher:
         if active_gen != self._active_generation_id or active_cfg != self._active_config_hash:
             self.on_generation_updated(active_gen, active_cfg)
 
-        cache_key = (active_gen, active_cfg, query.cache_signature())
+        eval_ts, time_basis = self._resolve_eval_time(query)
+        self._sync_schedule_fingerprint()
+
+        # The resolved evaluation time is part of the key: identical inventory versions at
+        # different maintenance time points must not share a cached selection receipt.
+        cache_key = (active_gen, active_cfg, query.cache_signature(), eval_ts)
         if cache_key in self._cache:
             cached = self._cache[cache_key]
             return MatchOutcome(
@@ -258,6 +305,7 @@ class GenerationBoundSlotMatcher:
                 masked_filtered_count=cached.masked_filtered_count,
                 candidates=cached.candidates,
                 logsumexp_partition=cached.logsumexp_partition,
+                receipt=cached.receipt,
             )
 
         dual_spec = DualQuerySpec(
@@ -285,16 +333,53 @@ class GenerationBoundSlotMatcher:
                 error_detail=dual_out.rejected_reason,
             )
 
+        # Project the SAME released maintenance schedule at the query time point using the
+        # shared compiler/arbitration used by the release path.
+        mask = (
+            self._tombstones.resolve_mask_at(eval_ts)
+            if self._tombstones is not None
+            else None
+        )
+
         visible_hits: list[DualCandidateHit] = []
+        blocked_ids: list[str] = []
+        reason_counts: dict[str, int] = {
+            BLOCK_CAUSE_MAINTENANCE: 0,
+            BLOCK_CAUSE_THERMAL: 0,
+            BLOCK_CAUSE_QUARANTINE: 0,
+            BLOCK_CAUSE_OTHER: 0,
+        }
         masked_count = 0
         for hit in dual_out.hits:
             st = hit.state
-            if self._tombstones.is_masked(st.box_id, st.dewar_id, st.rack_id):
+            if mask is not None and mask.is_box_masked(st.box_id, st.dewar_id, st.rack_id):
                 masked_count += 1
+                cause = mask.block_cause_for_box(st.box_id, st.dewar_id, st.rack_id)
+                if cause not in reason_counts:
+                    cause = BLOCK_CAUSE_OTHER
+                reason_counts[cause] += 1
+                blocked_ids.append(st.box_id)
                 continue
             visible_hits.append(hit)
 
+        scope_count = len(dual_out.hits)
+
         if not visible_hits:
+            receipt = self._build_receipt(
+                query=query,
+                eval_ts=eval_ts,
+                time_basis=time_basis,
+                active_gen=active_gen,
+                active_cfg=active_cfg,
+                mask=mask,
+                scope_count=scope_count,
+                visible_count=0,
+                masked_count=masked_count,
+                reason_counts=reason_counts,
+                ordered_visible_ids=(),
+                blocked_ids=blocked_ids,
+                returned_count=0,
+            )
             empty_outcome = MatchOutcome(
                 query_id=query.query_id,
                 generation_id=active_gen,
@@ -304,6 +389,7 @@ class GenerationBoundSlotMatcher:
                 masked_filtered_count=masked_count,
                 candidates=(),
                 logsumexp_partition=0.0,
+                receipt=receipt,
             )
             self._cache[cache_key] = empty_outcome
             return empty_outcome
@@ -341,6 +427,9 @@ class GenerationBoundSlotMatcher:
             range(len(visible_hits)),
             key=lambda i: (-fused_scores[i], -probs[i], -visible_hits[i].state.free_slots, box_ids[i]),
         )
+        # Full ranked selectable list (before top_k truncation) drives the receipt totals so
+        # that len(candidates) never has to equal selectable_box_count.
+        ordered_visible_ids = tuple(box_ids[i] for i in scored_indices)
         top_indices = scored_indices[: max(1, query.top_k)]
 
         candidates: list[MatcherCandidate] = []
@@ -367,6 +456,22 @@ class GenerationBoundSlotMatcher:
                 )
             )
 
+        receipt = self._build_receipt(
+            query=query,
+            eval_ts=eval_ts,
+            time_basis=time_basis,
+            active_gen=active_gen,
+            active_cfg=active_cfg,
+            mask=mask,
+            scope_count=scope_count,
+            visible_count=len(visible_hits),
+            masked_count=masked_count,
+            reason_counts=reason_counts,
+            ordered_visible_ids=ordered_visible_ids,
+            blocked_ids=blocked_ids,
+            returned_count=len(candidates),
+        )
+
         outcome = MatchOutcome(
             query_id=query.query_id,
             generation_id=active_gen,
@@ -376,6 +481,68 @@ class GenerationBoundSlotMatcher:
             masked_filtered_count=masked_count,
             candidates=tuple(candidates),
             logsumexp_partition=lse_val,
+            receipt=receipt,
         )
         self._cache[cache_key] = outcome
         return outcome
+
+    @staticmethod
+    def _build_receipt(
+        query: AliquotMatchQuery,
+        eval_ts: str,
+        time_basis: str,
+        active_gen: int,
+        active_cfg: str,
+        mask: object,
+        scope_count: int,
+        visible_count: int,
+        masked_count: int,
+        reason_counts: dict[str, int],
+        ordered_visible_ids: tuple[str, ...],
+        blocked_ids: list[str],
+        returned_count: int,
+    ) -> SelectionReceipt:
+        effective_records: tuple[dict[str, object], ...] = ()
+        overlap_conflicts: tuple[dict[str, object], ...] = ()
+        schedule_digest = ""
+        global_masked = 0
+        if mask is not None:
+            effective_records = tuple(r.to_dict() for r in mask.effective_records)  # type: ignore[attr-defined]
+            overlap_conflicts = tuple(
+                {
+                    "target_id": c.target_id,
+                    "winning_window_id": c.winning_window_id,
+                    "winning_version_id": c.winning_version_id,
+                    "overridden_window_id": c.overridden_window_id,
+                    "overridden_version_id": c.overridden_version_id,
+                    "overlap_start_epoch": c.overlap_start_epoch,
+                    "overlap_end_epoch": c.overlap_end_epoch,
+                    "status_code": c.status_code,
+                }
+                for c in mask.overlap_conflicts  # type: ignore[attr-defined]
+            )
+            schedule_digest = getattr(mask, "schedule_digest", "")
+            global_masked = len(mask.masked_boxes)  # type: ignore[attr-defined]
+
+        return SelectionReceipt(
+            query_id=query.query_id,
+            eval_timestamp_utc=eval_ts,
+            time_basis=time_basis,
+            required_zone=query.required_zone,
+            required_bsl=query.required_bsl,
+            strict_bsl_isolation=query.strict_bsl_isolation,
+            min_free_slots=query.min_free_slots,
+            inventory_generation_id=active_gen,
+            inventory_config_hash=active_cfg,
+            maintenance_schedule_digest=schedule_digest,
+            scope_box_count=scope_count,
+            selectable_box_count=visible_count,
+            isolated_box_count=masked_count,
+            returned_candidate_count=returned_count,
+            global_masked_box_count=global_masked,
+            isolated_by_reason={k: v for k, v in reason_counts.items() if v},
+            selectable_box_ids=ordered_visible_ids,
+            isolated_box_ids=tuple(sorted(blocked_ids)),
+            effective_maintenance_records=effective_records,
+            overlap_conflicts=overlap_conflicts,
+        )

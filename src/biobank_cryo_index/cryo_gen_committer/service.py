@@ -39,6 +39,10 @@ class CryoGenCommitterService:
     def commit_generation(self, request: CommitRequest) -> CommitResult:
         return self._committer.commit(request)
 
+    def hydrate_active_services(self, config_params: dict | None = None):
+        """Rebuild in-memory indexes from the persisted active generation after restart."""
+        return self._committer.hydrate_active_services(config_params)
+
     def get_active_generation_id(self) -> int:
         return self._committer.current_active_generation()
 

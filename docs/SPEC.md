@@ -46,3 +46,12 @@
 | `STALE_GENERATION_CONFLICT` | `cryo_gen_committer` | 提交携带的 `expected_generation` 落后于当前世代 |
 | `STALE_GENERATION_CACHE` | `biosafety_dual_index` | 查询携带过期世代号或过期 `config_hash` |
 | `STALE_ROLLBACK_REJECTED` | `thermal_abort_reverter` | 回滚期望世代与当前活跃世代不一致 |
+
+## 5. 维护期间选位的时点绑定与回执对账契约
+
+1. **两份状态、两个轴**：选位使用的余位（`free_slots` 等四类槽位）永远来自当前活跃发版世代的 `ArbitratedRackState` 账上快照，由 `(generation_id, config_hash, state_digest)` 绑定；维护安排是同一发版携带的 `DewarMaintenanceWindow` 版本化窗束。维护投影只改变盒的**可选性**，不修改账上余位；未补扫的盒继续按账上余位参与选位。
+2. **时点裁决优先级**：`AliquotMatchQuery.eval_timestamp_utc`（维护班扫码/查询时刻，HTTP 请求体同名键，兼容 `at_utc`/`now_utc` 等别名）→ 活跃墓碑掩码的发版锚点时间（传播时的 `commit_ts_utc`）→ 确定性默认 `2026-12-05T12:00:00Z`。
+3. **同一套仲裁，发版与选位共用**：`dewar_tombstone_map.dewar_tombstone.MaintenanceSchedule` 是唯一仲裁器，半开区间 `[start, end)` 与 `(-version_id, window_id)` 降序裁决；旧 `MASK_ALL` 封闭窗 v1 与新版 `ALLOW_ONLY` 豁免窗 v2 重叠时，冲突记录 `WINDOW_OVERLAP_CONFLICT` 的胜出版本即该时点每目标唯一有效维护记录（重叠区内 v2 豁免生效，旧窗仅在其独占时段封闭）。发版传播与查询时投影都调用 `compile_tombstone_mask` / `MaintenanceSchedule.resolve`，不得各自重裁。
+4. **同世代时间恢复**：同一 `(generation_id, config_hash)` 内，查询时刻进入维护窗即拦截目标架/罐/盒（原因码 `MAINTENANCE_WINDOW`），越过 `end` 后健康盒自动恢复；匹配器缓存键包含解析后的评估时点，不同时点不共享结果。
+5. **规则更新即失效**：维护窗/越限/槽位输入指纹 `selection_fingerprint` 变化（即使世代与 `config_hash` 不变）或发版世代前进，都会清空匹配器缓存；旧选位回执不得继续命中。
+6. **回执守恒**：`MatchOutcome.receipt`（`SelectionReceipt`，HTTP 字典中同时以 `receipt`/`selection_receipt`/`selection_summary` 给出）在同一次过滤中统计查询作用域内的双索引候选全集，恒满足 `scope_box_count == selectable_box_count + isolated_box_count`，并给出 `isolated_by_reason`（`MAINTENANCE_WINDOW`/`THERMAL_EXCURSION`/`QUARANTINE_STATE`/`ISOLATED`）、`selectable_box_ids`（截断 top_k 前的完整排序）、`isolated_box_ids`、当时点生效记录与重叠冲突；`MatchOutcome.masked_filtered_count` 等于 `receipt.isolated_box_count`。`GET /api/v1/biobank/tombstones?eval_timestamp_utc=...` 返回同一时点投影的掩码供维护班交叉对账。

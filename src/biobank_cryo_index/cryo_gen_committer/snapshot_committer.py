@@ -73,13 +73,12 @@ class CryoGenerationCommitter:
         finally:
             conn.close()
 
-    def _propagate_generation(
+    def _propagate_downstream(
         self,
         snapshot: GenerationSnapshot,
-        event_type: str,
-        from_gen: int,
         config_params: dict[str, Any] | None = None,
-    ) -> PropagationReceipt:
+    ) -> tuple[int, int, int, int, list[str]]:
+        """Push a snapshot into tombstone/dual/matcher caches. Returns diagnostics."""
         indexing_cfg = (config_params or {}).get("indexing", {})
         bm25_k1 = indexing_cfg.get("bm25_k1")
         bm25_b = indexing_cfg.get("bm25_b")
@@ -119,6 +118,50 @@ class CryoGenerationCommitter:
                 config_hash=snapshot.config_hash,
             )
             propagated.append("aliquot_slot_matcher")
+
+        return dual_cleared, tomb_inv, matcher_cleared, masked_boxes, propagated
+
+    def hydrate_active_services(
+        self,
+        config_params: dict[str, Any] | None = None,
+    ) -> PropagationReceipt | None:
+        """Rebuild in-memory indexes from the persisted active generation after a restart.
+
+        Selection must be able to answer "which book snapshot and maintenance arrangement
+        are in force" in a fresh process: the active SQLite pointer plus its atomic JSON
+        snapshot are the source of truth, and the same downstream propagation (including the
+        versioned window bundle) is replayed without appending a duplicate ledger entry.
+        """
+        current_gen = self.current_active_generation()
+        if current_gen < 1:
+            return None
+        snapshot = self.load_snapshot(current_gen)
+        if snapshot is None:
+            return None
+
+        dual_cleared, tomb_inv, matcher_cleared, _masked_boxes, propagated = (
+            self._propagate_downstream(snapshot, config_params)
+        )
+        return PropagationReceipt(
+            generation_id=snapshot.generation_id,
+            config_hash=snapshot.config_hash,
+            dual_index_cleared=dual_cleared,
+            tombstone_invalidations=tomb_inv,
+            matcher_cleared=matcher_cleared,
+            ledger_entry_id="",
+            propagated_modules=tuple(propagated),
+        )
+
+    def _propagate_generation(
+        self,
+        snapshot: GenerationSnapshot,
+        event_type: str,
+        from_gen: int,
+        config_params: dict[str, Any] | None = None,
+    ) -> PropagationReceipt:
+        dual_cleared, tomb_inv, matcher_cleared, masked_boxes, propagated = (
+            self._propagate_downstream(snapshot, config_params)
+        )
 
         ledger_id = ""
         if self._ledger is not None:

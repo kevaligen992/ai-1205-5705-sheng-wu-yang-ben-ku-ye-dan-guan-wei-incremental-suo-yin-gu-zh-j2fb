@@ -97,6 +97,11 @@ class BiobankCryoPipeline:
         )
         self.reverter = ThermalAbortReverterService(self.committer)
 
+        # Restart/rehydrate: reconstruct the active generation's book slot snapshot AND its
+        # versioned maintenance arrangement into the in-memory indexes so selection in a
+        # fresh process binds to the same released record as the commit that published it.
+        self.committer.hydrate_active_services(config_params=self.config)
+
     def ingest_deltas(
         self,
         raw_deltas: list[dict[str, Any]],
@@ -146,6 +151,35 @@ class BiobankCryoPipeline:
         )
         return batch, result
 
+    @staticmethod
+    def _query_eval_timestamp(query_dict: dict[str, Any]) -> str | None:
+        """Extract the selection time point from a request using the contract's field names.
+
+        The canonical field is ``eval_timestamp_utc`` (matching TombstoneMask); the aliases
+        let maintenance console/scan gateways send their native ``at_utc``/``now_utc``
+        payloads without a translation hop.
+        """
+        for key in (
+            "eval_timestamp_utc",
+            "eval_timestamp",
+            "eval_time_utc",
+            "eval_time",
+            "query_time_utc",
+            "query_time",
+            "at_utc",
+            "at",
+            "now_utc",
+            "now",
+            "time_utc",
+            "as_of_utc",
+            "as_of",
+            "timestamp_utc",
+        ):
+            value = query_dict.get(key)
+            if value is not None and str(value).strip():
+                return str(value)
+        return None
+
     def search_slots(self, query_dict: dict[str, Any]) -> dict[str, Any]:
         query = AliquotMatchQuery(
             query_id=str(query_dict.get("query_id", "Q-ANON")),
@@ -161,6 +195,7 @@ class BiobankCryoPipeline:
             expected_generation_id=query_dict.get("expected_generation_id"),
             expected_config_hash=query_dict.get("expected_config_hash"),
             historical_positions={str(k): int(v) for k, v in query_dict.get("historical_positions", {}).items()},
+            eval_timestamp_utc=self._query_eval_timestamp(query_dict),
         )
         return self.matcher.match_slots(query).to_dict()
 

@@ -5,6 +5,7 @@ from .contracts import (
     MatcherCandidate,
     MatchOutcome,
     RetrievalEvalMetrics,
+    SelectionReceipt,
 )
 from .service import AliquotSlotMatcherService
 
@@ -14,4 +15,5 @@ __all__ = [
     "MatchOutcome",
     "MatcherCandidate",
     "RetrievalEvalMetrics",
+    "SelectionReceipt",
 ]
