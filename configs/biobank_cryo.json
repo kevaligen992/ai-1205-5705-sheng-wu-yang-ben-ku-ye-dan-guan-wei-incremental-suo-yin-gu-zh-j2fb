@@ -1,0 +1,47 @@
+{
+  "schema_version": "2026.1",
+  "zones": {
+    "LN2_VAPOR": {
+      "nominal_c": -190.0,
+      "min_c": -196.0,
+      "max_c": -150.0,
+      "excursion_breach_c": -150.0
+    },
+    "MECH_80": {
+      "nominal_c": -80.0,
+      "min_c": -90.0,
+      "max_c": -65.0,
+      "excursion_breach_c": -65.0
+    },
+    "FREEZER_20": {
+      "nominal_c": -20.0,
+      "min_c": -28.0,
+      "max_c": -12.0,
+      "excursion_breach_c": -12.0
+    }
+  },
+  "box_capacities": {
+    "9x9": 81,
+    "10x10": 100
+  },
+  "biosafety": {
+    "strict_bsl3_isolation": true,
+    "strict_bsl2_isolation": true,
+    "allow_bsl1_in_higher": false
+  },
+  "indexing": {
+    "bm25_k1": 1.4,
+    "bm25_b": 0.72,
+    "rrf_k": 60,
+    "fusion_mode": "rrf",
+    "sparse_weight": 0.55,
+    "dense_weight": 0.45,
+    "softmax_temperature": 0.85,
+    "ips_decay_power": 0.65,
+    "default_top_k": 5
+  },
+  "rollback": {
+    "auto_evacuate_on_breach": true,
+    "max_retained_generations": 32
+  }
+}

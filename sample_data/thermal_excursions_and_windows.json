@@ -1,0 +1,56 @@
+{
+  "dataset_id": "biobank-excursions-windows-2026-12",
+  "baseline_windows": [
+    {
+      "window_id": "WIN-DEFROST-EARLY",
+      "target_id": "RACK-80-A1",
+      "start_utc": "2026-12-05T08:00:00Z",
+      "end_utc": "2026-12-05T10:00:00Z",
+      "version_id": 1,
+      "policy_mode": "MASK_ALL",
+      "reason": "morning_coil_defrost"
+    },
+    {
+      "window_id": "WIN-CALIB-ADJACENT",
+      "target_id": "RACK-80-A1",
+      "start_utc": "2026-12-05T10:00:00Z",
+      "end_utc": "2026-12-05T12:00:00Z",
+      "version_id": 1,
+      "policy_mode": "ALLOW_ONLY",
+      "reason": "post_defrost_probe_verification"
+    }
+  ],
+  "degraded_windows": [
+    {
+      "window_id": "WIN-RACK-B2-V1",
+      "target_id": "RACK-80-B2",
+      "start_utc": "2026-12-05T11:30:00Z",
+      "end_utc": "2026-12-05T13:30:00Z",
+      "version_id": 1,
+      "policy_mode": "MASK_ALL",
+      "reason": "scheduled_gasket_inspection"
+    },
+    {
+      "window_id": "WIN-RACK-B2-V2",
+      "target_id": "RACK-80-B2",
+      "start_utc": "2026-12-05T11:45:00Z",
+      "end_utc": "2026-12-05T14:00:00Z",
+      "version_id": 2,
+      "policy_mode": "MASK_ALL",
+      "reason": "extended_compressor_seal_replacement"
+    }
+  ],
+  "nominal_excursions": [],
+  "critical_excursions": [
+    {
+      "excursion_id": "EXC-LN2-BREACH-01",
+      "dewar_id": "DEWAR-LN2-02",
+      "rack_id": null,
+      "zone": "LN2_VAPOR",
+      "measured_temp_c": -146.2,
+      "breach_threshold_c": -150.0,
+      "detected_at_utc": "2026-12-05T11:50:00Z",
+      "severity": "CRITICAL"
+    }
+  ]
+}

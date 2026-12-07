@@ -1,0 +1,53 @@
+{
+  "dataset_id": "biobank-aliquot-queries-2026-12",
+  "queries": [
+    {
+      "query_id": "Q-PBMC-BSL2",
+      "required_zone": "LN2_VAPOR",
+      "required_bsl": 2,
+      "min_free_slots": 10,
+      "temp_low_c": -196.0,
+      "temp_high_c": -150.0,
+      "tags": ["pbmc", "oncology", "cryovial-2ml"],
+      "query_thermal_vec": [0.95, 0.08, 0.91, 0.94],
+      "top_k": 5,
+      "strict_bsl_isolation": true,
+      "historical_positions": {
+        "BOX-LN2-101": 1,
+        "BOX-LN2-102": 4
+      },
+      "relevant_box_ids": ["BOX-LN2-101", "BOX-LN2-102"]
+    },
+    {
+      "query_id": "Q-SERUM-BSL1",
+      "required_zone": "MECH_80",
+      "required_bsl": 1,
+      "min_free_slots": 20,
+      "temp_low_c": -90.0,
+      "temp_high_c": -65.0,
+      "tags": ["serum", "edta-plasma", "cohort-baseline"],
+      "query_thermal_vec": [0.45, 0.35, 0.62, 0.78],
+      "top_k": 5,
+      "strict_bsl_isolation": true,
+      "historical_positions": {
+        "BOX-80-301": 2
+      },
+      "relevant_box_ids": ["BOX-80-301"]
+    },
+    {
+      "query_id": "Q-VIRAL-BSL3",
+      "required_zone": "LN2_VAPOR",
+      "required_bsl": 3,
+      "min_free_slots": 5,
+      "temp_low_c": -196.0,
+      "temp_high_c": -150.0,
+      "tags": ["viral-isolate", "respiratory", "bsl3-sealed"],
+      "query_thermal_vec": [0.98, 0.05, 0.95, 0.97],
+      "top_k": 5,
+      "strict_bsl_isolation": true,
+      "historical_positions": {},
+      "relevant_box_ids_baseline": ["BOX-LN2-201"],
+      "relevant_box_ids_degraded": []
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+services:
+  biobank-cryo-index:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      BIOBANK_CONFIG_PATH: /app/configs/biobank_cryo.json
+      BIOBANK_SAMPLE_DIR: /app/sample_data
+      BIOBANK_STATE_DIR: /tmp/biobank_cryo_state
+    ports:
+      - "${PORT:-18605}:8000"
+    healthcheck:
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=2)"]
+      interval: 10s
+      timeout: 3s
+      retries: 3

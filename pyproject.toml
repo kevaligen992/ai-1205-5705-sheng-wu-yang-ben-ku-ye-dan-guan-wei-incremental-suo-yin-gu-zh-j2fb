@@ -1,0 +1,14 @@
+[build-system]
+requires = ["setuptools>=68.0"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "biobank-cryo-index"
+version = "0.1.0"
+description = "Biobank cryogenic dewar slot incremental indexing, biosafety dual-mode retrieval, and thermal-excursion rollback service."
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[tool.setuptools.packages.find]
+where = ["src"]
